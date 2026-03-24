@@ -208,6 +208,33 @@ func TestWriterCloseNoData(t *testing.T) {
 	}
 }
 
+func TestWriterExternalWriteDetected(t *testing.T) {
+	client := setup(t)
+	ctx := context.Background()
+
+	// External process creates the object first.
+	extw := client.Bucket("test").Object("obj").NewWriter(ctx)
+	extw.Write([]byte("external"))
+	if err := extw.Close(); err != nil {
+		t.Fatalf("external write: %v", err)
+	}
+
+	// Our writer tries to create the same object — DoesNotExist should fail.
+	w := NewWriter(ctx, WriterOptions{
+		Client:        client,
+		Bucket:        "test",
+		Object:        "obj",
+		FlushInterval: time.Hour,
+	})
+
+	w.Write([]byte("hello"))
+	err := w.Flush()
+	if err == nil {
+		t.Fatal("expected error from flush when object already exists, got nil")
+	}
+	t.Logf("got expected error: %v", err)
+}
+
 func TestWriterComponentCountReset(t *testing.T) {
 	client := setup(t)
 	ctx := context.Background()
