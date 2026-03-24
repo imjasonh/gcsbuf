@@ -33,6 +33,37 @@ _, _ = io.Copy(os.Stdout, r) // reads until the object is finalized
 
 In the example above, if the writer is still writing data, `io.Copy` will block until the writer completes, and receive new content each time it flushes.
 
+If the writer has already written and finalized its data, `io.Copy` simply streams all of the data in one request.
+
+### Rate limits
+
+GCS enforces a [1 mutation per second per object](https://cloud.google.com/storage/quotas) rate limit. Each flush cycle performs one compose on the main object (temp object operations target separate objects), so the default 5-second flush interval stays well within this limit. If you use manual `Flush()` calls or a low `FlushInterval` or write data faster than your `FlushSize` per second, you may hit rate limits; all GCS operations are retried automatically with exponential backoff, but this will slow down your writes.
+
+### Observability
+
+Both `WriterOptions` and `ReaderOptions` accept an optional `OnOp` callback, called after each GCS API operation with the operation name, duration, and error (nil on success). Operations: `upload`, `attrs`, `compose`, `delete`, `rewrite`, `patch`, `read`.
+
+```go
+w := gcsbuf.NewWriter(ctx, gcsbuf.WriterOptions{
+    Client: client,
+    Bucket: "my-bucket",
+    Object: "my-object",
+    OnOp: func(op string, d time.Duration, err error) {
+        slog.Info("gcs", "op", op, "dur", d, "err", err)
+    },
+})
+```
+
+You can use this to export Prometheus metrics for each operation.
+
+### Testing
+
+You can test this with `./cmd/gcscat`, which reads from `stdin`, streamily writes it to GCS, and simultaneously reads it back out, and logs operations.
+
+```
+echo "hello world" | go run ./cmd/gcscat <bucket> <object>
+```
+
 ### Background
 
 I originally used a ~hack~ scheme like this when creating [Google Cloud Build](https://cloud.google.com/build) to efficiently write logs to durable storage, and to allow clients like `gcloud` to simultaneously stream the logs objects to users until build completion. Logs were separately written to Google Cloud Logging, which didn't support a fast logs tailing API at the time.
