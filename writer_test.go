@@ -235,6 +235,41 @@ func TestWriterExternalWriteDetected(t *testing.T) {
 	t.Logf("got expected error: %v", err)
 }
 
+func TestWriterGenerationMismatchDetected(t *testing.T) {
+	fake := newFakeGCS()
+	client := fake.client(t)
+	ctx := context.Background()
+
+	w := NewWriter(ctx, WriterOptions{
+		Client:        client,
+		Bucket:        "test",
+		Object:        "obj",
+		FlushInterval: time.Hour,
+	})
+
+	// First write+flush: creates the object.
+	w.Write([]byte("hello"))
+	if err := w.Flush(); err != nil {
+		t.Fatalf("first flush: %v", err)
+	}
+
+	// Externally overwrite the object (simulating another writer).
+	extw := client.Bucket("test").Object("obj").NewWriter(ctx)
+	extw.Write([]byte("external"))
+	if err := extw.Close(); err != nil {
+		t.Fatalf("external write: %v", err)
+	}
+
+	// The writer's tracked generation is now stale.
+	// Next flush should fail with a precondition error (412).
+	w.Write([]byte(" world"))
+	err := w.Flush()
+	if err == nil {
+		t.Fatal("expected error from flush after external overwrite, got nil")
+	}
+	t.Logf("got expected error: %v", err)
+}
+
 func TestWriterComponentCountReset(t *testing.T) {
 	client := setup(t)
 	ctx := context.Background()
